@@ -52,10 +52,13 @@ tearfree() {
 	done
 }
 
+# a Lunaris command: ~/.local/bin (Arch, Gentoo), else PATH (NixOS: the system profile)
+lbin() { local c=$1; shift; if [ -x "$HOME/.local/bin/$c" ]; then "$HOME/.local/bin/$c" "$@"; else "$c" "$@"; fi; }
+
 after() { # things that depend on the screen layout
 	tearfree
-	"$HOME/.local/bin/dwm-wall" restore --no-slideshow >/dev/null 2>&1
-	"$HOME/.local/bin/dwm-ctl" refresh >/dev/null 2>&1
+	lbin dwm-wall restore --no-slideshow >/dev/null 2>&1
+	lbin dwm-ctl refresh >/dev/null 2>&1
 	# sidebar: recompute its position for the new layout (the sidebar itself calls this, so wait for it to close)
 	( sleep 1; qs -c arch-sidebar ipc call sidebar relayout >/dev/null 2>&1 ) &
 }

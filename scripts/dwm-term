@@ -84,7 +84,7 @@ EOF
 # Thunar "Open Terminal Here" (the stock action needs Xfce helpers that are not installed)
 thunar_action() {
 	local f="$HOME/.config/Thunar/uca.xml"
-	[ -f "$f" ] && sed -i 's|exo-open --working-directory %f --launch TerminalEmulator|dwm-term --dir %f|' "$f"
+	[ ! -f "$f" ] || sed -i 's|exo-open --working-directory %f --launch TerminalEmulator|dwm-term --dir %f|' "$f"
 }
 
 # rofi runs terminal apps (htop, vim…) with "{terminal} -e {cmd}"

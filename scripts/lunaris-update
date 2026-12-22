@@ -18,6 +18,9 @@
 # Folders: ~/.config/lunaris.conf (LUNARIS_DIR, written by install.sh) and ~/.config/dwm-dev.conf (DWM_DIR).
 # The weekly check: systemd (Arch) -> lunaris-update.timer; OpenRC (Gentoo) -> AUTOCHECK=1|0 in
 # ~/.config/lunaris.conf and "autocheck --loop" in the X session.
+# NixOS: only the lunaris repo (configs) is updated here; dwm, its scripts and the packages come from the
+# Lunaris NixOS module, pinned by your system flake: "apply" says how to update them (nixos-rebuild).
+# A lunaris-dwm checkout (DWM_DIR) is optional there (user-local dwm builds with dwm-dev build).
 
 set -uo pipefail
 shopt -u patsub_replacement 2>/dev/null
@@ -33,6 +36,7 @@ LUNARIS_DIR="" DWM_DIR="" AUTOCHECK=1
 [ -r "$HOME/.config/dwm-dev.conf" ] && . "$HOME/.config/dwm-dev.conf"
 LUNARIS_DIR=${LUNARIS_DIR:-$HOME/lunaris}
 DWM_DIR=${DWM_DIR:-$HOME/lunaris-dwm}
+NIXOS=0; [ -e /etc/NIXOS ] && NIXOS=1
 
 c_blue=$'\e[1;34m' c_green=$'\e[1;32m' c_yel=$'\e[1;33m' c_red=$'\e[1;31m' c_off=$'\e[0m'
 say()  { printf '%s==>%s %s\n' "$c_blue" "$c_off" "$*"; }
@@ -56,7 +60,10 @@ check() {
 	mkdir -p "$CACHE"
 	for name in lunaris lunaris-dwm; do
 		[ $name = lunaris ] && dir=$LUNARIS_DIR || dir=$DWM_DIR
-		if ! isrepo "$dir"; then err="not a git folder: $dir"; continue; fi
+		if ! isrepo "$dir"; then
+			(( NIXOS )) && [ $name = lunaris-dwm ] && continue   # NixOS: dwm comes from the system flake
+			err="not a git folder: $dir"; continue
+		fi
 		if ! timeout 60 git -C "$dir" fetch --quiet --tags origin 2>/dev/null; then err="offline or GitHub not reachable"; continue; fi
 		up=$(upstream "$dir")
 		behind=$(git -C "$dir" rev-list --count "HEAD..$up" 2>/dev/null || echo 0)
@@ -132,7 +139,7 @@ deploy() {
 
 apply() {
 	[ "${1:-}" = --dry-run ] && DRY=1
-	local d old_l new_l old_d new_d f rel rebuild=0 sysfiles="" kbd
+	local d old_l new_l old_d="" new_d="" f rel rebuild=0 sysfiles="" kbd dwm_repo=1
 	say "Checking for updates"
 	check >/dev/null
 	if [ -n "$(state_get error)" ]; then warn "$(state_get error)"; fi
@@ -149,16 +156,19 @@ apply() {
 	printf '%sLunaris %s → %s%s\n\n' "$c_blue" "$(state_get current)" "$(state_get latest)" "$c_off"
 	[ -s "$NOTES" ] && { sed 's/^/    /' "$NOTES" | head -60; echo; }
 
-	old_l=$(git -C "$LUNARIS_DIR" rev-parse HEAD); old_d=$(git -C "$DWM_DIR" rev-parse HEAD)
+	(( NIXOS )) && ! isrepo "$DWM_DIR" && dwm_repo=0   # NixOS without a lunaris-dwm checkout
+	old_l=$(git -C "$LUNARIS_DIR" rev-parse HEAD); (( dwm_repo )) && old_d=$(git -C "$DWM_DIR" rev-parse HEAD)
 	say "Downloading"
 	if (( DRY )); then
 		new_l=$(git -C "$LUNARIS_DIR" rev-parse "$(upstream "$LUNARIS_DIR")")
-		new_d=$(git -C "$DWM_DIR" rev-parse "$(upstream "$DWM_DIR")")
+		(( dwm_repo )) && new_d=$(git -C "$DWM_DIR" rev-parse "$(upstream "$DWM_DIR")")
 		info "[dry] git pull --ff-only (both repos)"
 	else
 		git -C "$LUNARIS_DIR" pull --ff-only --quiet || { warn "could not update ${LUNARIS_DIR/#$HOME/\~}"; return 1; }
-		git -C "$DWM_DIR" pull --ff-only --quiet || { warn "could not update ${DWM_DIR/#$HOME/\~}"; return 1; }
-		new_l=$(git -C "$LUNARIS_DIR" rev-parse HEAD); new_d=$(git -C "$DWM_DIR" rev-parse HEAD)
+		if (( dwm_repo )); then
+			git -C "$DWM_DIR" pull --ff-only --quiet || { warn "could not update ${DWM_DIR/#$HOME/\~}"; return 1; }
+		fi
+		new_l=$(git -C "$LUNARIS_DIR" rev-parse HEAD); (( dwm_repo )) && new_d=$(git -C "$DWM_DIR" rev-parse HEAD)
 	fi
 
 	say "Configs"
@@ -179,27 +189,35 @@ apply() {
 	sysfiles=$(git -C "$LUNARIS_DIR" diff --name-only "$old_l" "$new_l" -- system/ packages/ sddm/)
 
 	say "dwm and its scripts"
-	git -C "$DWM_DIR" diff --name-only "$old_d" "$new_d" | grep -qE '\.(c|h)$|^config\.mk$|^Makefile$' && rebuild=1
-	for f in "$DWM_DIR"/scripts/*; do
-		[ -f "$f" ] && [ -x "$f" ] || continue
-		[ "$(readlink -f "$HOME/.local/bin/$(basename "$f")" 2>/dev/null)" = "$(readlink -f "$f")" ] && continue
-		run ln -sfn "$f" "$HOME/.local/bin/$(basename "$f")"; info "new command: $(basename "$f")"
-	done
-	if git -C "$DWM_DIR" diff --name-only "$old_d" "$new_d" | grep -qx scripts/xkb-group.c; then
-		run cc -O2 -o "$HOME/.local/bin/xkb-group" "$DWM_DIR/scripts/xkb-group.c" -lX11
-	fi
-	if (( rebuild )); then
-		kbd=$(dwm-keyboard get profile 2>/dev/null || echo azerty)
-		info "dwm changed: rebuilding (keyboard: $kbd) — sudo asks for your password to install it"
-		if (( DRY )); then info "[dry] make KEYBOARD=$kbd && sudo make install && dwm-dev restart"
-		else
-			( cd "$DWM_DIR" && make clean >/dev/null && make KEYBOARD="$kbd" >/dev/null && sudo make install >/dev/null ) ||
-				{ warn "dwm build failed — the old dwm keeps running"; return 1; }
-			dwm-dev restart >/dev/null 2>&1
-			info "dwm restarted in place (your windows stay)"
+	if (( NIXOS )); then
+		info "NixOS: dwm and its scripts come from the Lunaris NixOS module (updated by nixos-rebuild, below)"
+		if (( dwm_repo )) && [ -L "$HOME/.local/bin/dwm" ] &&
+		   git -C "$DWM_DIR" diff --name-only "$old_d" "$new_d" | grep -qE '\.(c|h)$|^config\.mk$|^Makefile$|^flake\.|^nix/'; then
+			info "your user-local dwm (~/.local/bin/dwm) is older than its source now: dwm-dev build"
 		fi
 	else
-		info "no rebuild needed"
+		git -C "$DWM_DIR" diff --name-only "$old_d" "$new_d" | grep -qE '\.(c|h)$|^config\.mk$|^Makefile$' && rebuild=1
+		for f in "$DWM_DIR"/scripts/*; do
+			[ -f "$f" ] && [ -x "$f" ] || continue
+			[ "$(readlink -f "$HOME/.local/bin/$(basename "$f")" 2>/dev/null)" = "$(readlink -f "$f")" ] && continue
+			run ln -sfn "$f" "$HOME/.local/bin/$(basename "$f")"; info "new command: $(basename "$f")"
+		done
+		if git -C "$DWM_DIR" diff --name-only "$old_d" "$new_d" | grep -qx scripts/xkb-group.c; then
+			run cc -O2 -o "$HOME/.local/bin/xkb-group" "$DWM_DIR/scripts/xkb-group.c" -lX11
+		fi
+		if (( rebuild )); then
+			kbd=$(dwm-keyboard get profile 2>/dev/null || echo azerty)
+			info "dwm changed: rebuilding (keyboard: $kbd) — sudo asks for your password to install it"
+			if (( DRY )); then info "[dry] make KEYBOARD=$kbd && sudo make install && dwm-dev restart"
+			else
+				( cd "$DWM_DIR" && make clean >/dev/null && make KEYBOARD="$kbd" >/dev/null && sudo make install >/dev/null ) ||
+					{ warn "dwm build failed — the old dwm keeps running"; return 1; }
+				dwm-dev restart >/dev/null 2>&1
+				info "dwm restarted in place (your windows stay)"
+			fi
+		else
+			info "no rebuild needed"
+		fi
 	fi
 
 	# small setup steps that install.sh does, for installs that only update
@@ -209,7 +227,12 @@ apply() {
 		run xdg-mime default thunar.desktop inode/directory; info "folders open in Thunar"
 	fi
 
-	if [ -n "$sysfiles" ]; then
+	if (( NIXOS )); then
+		say "NixOS: update the system part too"
+		[ -n "$sysfiles" ] && info "(system files / package lists changed in this update)"
+		info "in the folder of your system flake:  nix flake update lunaris && sudo nixos-rebuild switch --flake ."
+		info "then restart dwm in place: Mod+Ctrl+Shift+q"
+	elif [ -n "$sysfiles" ]; then
 		say "System files / packages changed"
 		printf '%s\n' "$sysfiles" | sed 's/^/    /'
 		if (( ! DRY )) && [ -t 0 ]; then
