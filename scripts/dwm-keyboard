@@ -17,7 +17,10 @@ CONF="${XDG_CONFIG_HOME:-$HOME/.config}/dwm-btw.conf"
 KEYBOARD=azerty
 LAYOUTS=
 # shellcheck disable=SC1090
-[ -f "$CONF" ] && . "$CONF"
+if [ -f "$CONF" ]; then . "$CONF"
+elif [ -r /etc/lunaris/nixos.conf ]; then   # NixOS: no profile saved yet -> the one of the Lunaris module
+	KEYBOARD=$(sed -n 's/^KEYBOARD=//p' /etc/lunaris/nixos.conf); LAYOUTS=$(sed -n 's/^LAYOUTS=//p' /etc/lunaris/nixos.conf)
+fi
 case $KEYBOARD in qwerty) ;; *) KEYBOARD=azerty ;; esac
 if [ -z "$LAYOUTS" ]; then [ "$KEYBOARD" = qwerty ] && LAYOUTS=us,ir || LAYOUTS=fr,ir; fi
 

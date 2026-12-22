@@ -3,6 +3,7 @@
 #
 #   dwm-dev restart     restart dwm in place (windows stay, workspaces kept)   (Mod+Ctrl+Shift+q)
 #   dwm-dev build       make + sudo make install in a terminal, then restart if it succeeded
+#                       (NixOS: a user-local Nix build into ~/.local/bin, see NIXOS.md in the lunaris repo)
 #   dwm-dev edit [f]    open config.h (or file f) from the source folder in $EDITOR (vim) in kitty
 #   dwm-dev folder      open the source folder in the file manager
 #   dwm-dev path        print the dwm source folder (asks if not set)
@@ -50,7 +51,40 @@ restart() {
 	note "dwm" "Restarted"
 }
 
+# NixOS: dwm comes from the Lunaris NixOS module (programs.lunaris), there is no `sudo make install`.
+# With a lunaris-dwm checkout (DWM_DIR) this builds it with Nix as a user-local dwm in ~/.local/bin
+# (first in PATH in the Lunaris session); without one it explains how to rebuild the system.
+build_nixos() {
+	local kbd out nix=(nix --extra-experimental-features 'nix-command flakes')
+	[ -t 1 ] || exec dwm-term --class dwm-build --title "dwm build" -e "$0" build
+	kbd=$(dwm-keyboard get profile 2>/dev/null || echo azerty)
+	[ -n "$DWM_DIR" ] || DWM_DIR=$HOME/lunaris-dwm   # no folder saved yet: the usual clone
+	if ! valid "$DWM_DIR" || [ ! -f "$DWM_DIR/flake.nix" ]; then
+		echo ":: NixOS: dwm is installed by the Lunaris NixOS module."
+		echo "   For the $kbd keys set   programs.lunaris.keyboard = \"$kbd\";   in your configuration, then"
+		echo "       sudo nixos-rebuild switch"
+		echo "   and restart dwm in place with Mod+Ctrl+Shift+q (or: dwm-dev restart)."
+		echo "   To hack on dwm instead: git clone https://github.com/shahinabdi/lunaris-dwm ~/lunaris-dwm,"
+		echo "   then dwm-dev build makes a user-local dwm from it (see NIXOS.md)."
+		read -rp "press Enter to close" _
+		exit 1
+	fi
+	cd "$DWM_DIR" || exit 1
+	out=${XDG_STATE_HOME:-$HOME/.local/state}/lunaris/dwm
+	echo ":: building dwm in $DWM_DIR with Nix (keyboard profile: $kbd) -> ~/.local/bin/dwm"
+	echo "   (new files must be git-added to be seen; rm ~/.local/bin/dwm goes back to the system dwm)"
+	mkdir -p "$(dirname "$out")" "$HOME/.local/bin"
+	if "${nix[@]}" build "$DWM_DIR#lunaris-dwm-$kbd" --out-link "$out" && ln -sfn "$out/bin/dwm" "$HOME/.local/bin/dwm"; then
+		echo ":: installed — restarting dwm"; restart
+	else
+		echo ":: build FAILED — dwm not restarted"; note -u critical "dwm" "Build failed (see terminal)"
+		read -rp "press Enter to close" _
+		exit 1
+	fi
+}
+
 build() {
+	[ -e /etc/NIXOS ] && { build_nixos; return; }
 	need_path
 	if [ -t 1 ]; then
 		cd "$DWM_DIR" || exit 1

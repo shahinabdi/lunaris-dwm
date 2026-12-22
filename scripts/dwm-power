@@ -7,7 +7,8 @@
 lock() {
 	pgrep -x i3lock >/dev/null && return
 	# dwm-lock: blurred wallpaper, profile picture, name (renders once, then cached)
-	setsid -f "$HOME/.local/bin/dwm-lock" >/dev/null 2>&1 </dev/null
+	local lk="$HOME/.local/bin/dwm-lock"; [ -x "$lk" ] || lk=dwm-lock   # NixOS: from the system profile
+	setsid -f "$lk" >/dev/null 2>&1 </dev/null
 	# give i3lock time to grab the screen before anything else (e.g. suspend)
 	for _ in $(seq 20); do pgrep -x i3lock >/dev/null && break; sleep 0.1; done
 }

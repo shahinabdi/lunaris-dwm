@@ -112,7 +112,7 @@ font() {
 	[ -f "$ROFI" ] && shift_trailing "$d" 'font:' "$ROFI"
 	if [ -f "$DUNST" ]; then
 		shift_trailing "$d" 'font =' "$DUNST"
-		dunstctl reload 2>/dev/null || { pkill -x dunst; setsid -f dunst >/dev/null 2>&1; }
+		dunstctl reload 2>/dev/null || { pkill -x dunst || pkill -x .dunst-wrapped; setsid -f dunst >/dev/null 2>&1; }
 	fi
 
 	note "Font size $new" "kitty, GTK, rofi and notifications updated (Qt apps on restart)."

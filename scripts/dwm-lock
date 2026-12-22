@@ -16,13 +16,15 @@ FACE="$HOME/.face"
 FONT=$(fc-match -f '%{file}' 'JetBrainsMono Nerd Font:style=Bold' 2>/dev/null)
 FONT_R=$(fc-match -f '%{file}' 'JetBrainsMono Nerd Font:style=Regular' 2>/dev/null)
 
+# a Lunaris command: ~/.local/bin (Arch, Gentoo), else PATH (NixOS: the system profile)
+lbin() { local c=$1; shift; if [ -x "$HOME/.local/bin/$c" ]; then "$HOME/.local/bin/$c" "$@"; else "$c" "$@"; fi; }
 wall() { # current wallpaper (dwm-wall), else the one from the dwm repo
-	local w; w=$("$HOME/.local/bin/dwm-wall" current 2>/dev/null)
+	local w; w=$(lbin dwm-wall current 2>/dev/null)
 	[ -f "$w" ] || w="$HOME/Pictures/Wallpapers/mountain-lake.jpg"
 	echo "$w"
 }
 name() {
-	local n; n=$("$HOME/.local/bin/dwm-profile" get 2>/dev/null | sed -n 's/^name=//p')
+	local n; n=$(lbin dwm-profile get 2>/dev/null | sed -n 's/^name=//p')
 	echo "${n:-$USER}"
 }
 screens() { xrandr --listactivemonitors | awk 'NR>1{split($3,a,/[x+\/]/); print a[1], a[3], a[5], a[6]}'; } # w h x y
